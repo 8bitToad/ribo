@@ -5,7 +5,8 @@ A private, offline Android app for manually organizing and tracking food and dri
 ## Highlights
 
 - Kotlin, Jetpack Compose, Material 3, Navigation Compose, and MVVM
-- Unlimited nested categories, products, and flavors
+- Unlimited nested categories, products, and flavors, including quick creation during photo saving
+- Global and per-item photo galleries with fullscreen swipe viewing
 - `+1` / guarded `-1` recording with editable consumption history
 - Custom CameraX experience with Solo and Duo modes, countdown, flash, camera switching, gallery import, preview, and local photo storage
 - Weekly, monthly, and yearly hierarchical statistics with photo viewing

@@ -23,8 +23,8 @@ class TrackerViewModel(app: Application) : AndroidViewModel(app) {
             .onSuccess { pendingPhoto.value=null; onSaved() }
             .onFailure { it.printStackTrace() }
     }
-    fun addNode(name: String, parent: Long?, product: Boolean) = viewModelScope.launch {
-        if (name.isNotBlank()) dao.add(NodeEntity(name=cleanNodeName(name), parentId=parent, isProduct=product))
+    fun addNode(name: String, parent: Long?, product: Boolean, onAdded: (Long) -> Unit = {}) = viewModelScope.launch {
+        if (name.isNotBlank()) dao.add(NodeEntity(name=cleanNodeName(name), parentId=parent, isProduct=product)).also(onAdded)
     }
     fun rename(id: Long, name: String) = viewModelScope.launch { if(name.isNotBlank()) dao.rename(id, cleanNodeName(name)) }
     fun delete(node: NodeEntity) = viewModelScope.launch { dao.delete(node) }

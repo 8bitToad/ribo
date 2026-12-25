@@ -64,7 +64,7 @@ import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 @Composable
-fun CameraScreen(node: NodeEntity, onAccept: (String, String?, String?, Long) -> Unit, onClose: () -> Unit) {
+fun CameraScreen(node: NodeEntity? = null, onAccept: (String, String?, String?, Long) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val app = context.applicationContext as TrackerApplication
@@ -259,7 +259,7 @@ fun CameraScreen(node: NodeEntity, onAccept: (String, String?, String?, Long) ->
                     }
                 }
                 if(countdownEnabled) Row(verticalAlignment=Alignment.CenterVertically,modifier=Modifier.padding(top=8.dp)) { Text("Countdown",color=Color.White);Spacer(Modifier.width(8.dp));listOf(3,5,10).forEach{s->FilterChip(countdownSeconds==s,{countdownSeconds=s},label={Text("${s}s")},colors=FilterChipDefaults.filterChipColors(labelColor=Color.White))}}
-                Text(node.name,color=Color.White.copy(alpha=.8f),style=MaterialTheme.typography.labelLarge,modifier=Modifier.padding(top=4.dp))
+                Text(node?.name ?: "Choose where to save it next",color=Color.White.copy(alpha=.8f),style=MaterialTheme.typography.labelLarge,modifier=Modifier.padding(top=4.dp))
             }
         }
     }

@@ -62,6 +62,7 @@ import java.util.*
 private sealed class Tab(val route: String, val title: String, val icon: androidx.compose.ui.graphics.vector.ImageVector) {
     data object Home: Tab("home", "Home", Icons.Default.Home)
     data object Categories: Tab("categories", "Categories", Icons.Default.AccountTree)
+    data object Gallery: Tab("gallery", "Gallery", Icons.Default.Collections)
     data object Statistics: Tab("statistics", "Statistics", Icons.Default.BarChart)
     data object History: Tab("history", "History", Icons.Default.History)
     data object Appearance: Tab("appearance", "Appearance", Icons.Default.Palette)
@@ -69,21 +70,23 @@ private sealed class Tab(val route: String, val title: String, val icon: android
 @Composable
 fun TrackerApp(vm: TrackerViewModel) {
     val nav=rememberNavController();val entry by nav.currentBackStackEntryAsState();val current=entry?.destination?.route
-    val cameraOpen=current.orEmpty().startsWith("camera/")||current=="camera-picker"
+    val cameraOpen=current=="camera"||current.orEmpty().startsWith("camera/")
+    var settingsTaps by remember{mutableIntStateOf(0)};var showHeart by remember{mutableStateOf(false)}
     val t=LocalTokens.current
     Scaffold(
         modifier=Modifier.background(riboBrush(1)),containerColor=Color.Transparent,contentColor=t.text,
-        topBar={if(!cameraOpen)CenterAlignedTopAppBar(title={Text(if(current==Tab.Appearance.route)"Appearance"else"Ribo",fontWeight=FontWeight.Bold)},colors=TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor=Color.Transparent,titleContentColor=t.text,actionIconContentColor=t.text),actions={IconButton({nav.navigate(Tab.Appearance.route){launchSingleTop=true}}){Icon(Icons.Default.Settings,"Appearance settings")}})},
+        topBar={if(!cameraOpen)CenterAlignedTopAppBar(title={Text(if(current==Tab.Appearance.route)"Appearance"else if(current==Tab.Gallery.route)"Gallery"else"Ribo",fontWeight=FontWeight.Bold)},navigationIcon={if(current==Tab.Home.route)IconButton({nav.navigate(Tab.Categories.route){launchSingleTop=true}}){Icon(Icons.Default.AccountTree,"Manage categories")}},colors=TopAppBarDefaults.centerAlignedTopAppBarColors(containerColor=Color.Transparent,titleContentColor=t.text,actionIconContentColor=t.text),actions={IconButton({settingsTaps++;if(settingsTaps>=10){settingsTaps=0;showHeart=true}else nav.navigate(Tab.Appearance.route){launchSingleTop=true}}){Icon(Icons.Default.Settings,"Appearance settings")}})},
         bottomBar={if(!cameraOpen)NavigationBar(containerColor=t.surface,contentColor=t.text,modifier=Modifier.padding(8.dp).clip(t.navShape)){
             @Composable fun item(tab:Tab){NavigationBarItem(selected=current==tab.route,onClick={nav.navigate(tab.route){popUpTo(Tab.Home.route);launchSingleTop=true}},icon={Icon(tab.icon,tab.title)},label={Text(tab.title)},colors=NavigationBarItemDefaults.colors(selectedIconColor=t.onPrimary,selectedTextColor=t.primary,indicatorColor=t.primary,unselectedIconColor=t.mutedText,unselectedTextColor=t.mutedText))}
-            item(Tab.Home);item(Tab.Categories)
-            NavigationBarItem(selected=current=="camera-picker",onClick={nav.navigate("camera-picker")},icon={Box(Modifier.size(52.dp).background(t.primary,androidx.compose.foundation.shape.CircleShape),Alignment.Center){Icon(Icons.Default.CameraAlt,"Camera",tint=t.onPrimary,modifier=Modifier.size(28.dp))}},label={Text("Camera")},alwaysShowLabel=false,colors=NavigationBarItemDefaults.colors(selectedIconColor=t.onPrimary,selectedTextColor=t.primary,indicatorColor=Color.Transparent,unselectedIconColor=t.onPrimary,unselectedTextColor=t.primary))
+            item(Tab.Home);item(Tab.Gallery)
+            NavigationBarItem(selected=current=="camera",onClick={nav.navigate("camera")},icon={Box(Modifier.size(52.dp).background(t.primary,androidx.compose.foundation.shape.CircleShape),Alignment.Center){Icon(Icons.Default.CameraAlt,"Camera",tint=t.onPrimary,modifier=Modifier.size(28.dp))}},label={Text("Camera")},alwaysShowLabel=false,colors=NavigationBarItemDefaults.colors(selectedIconColor=t.onPrimary,selectedTextColor=t.primary,indicatorColor=Color.Transparent,unselectedIconColor=t.onPrimary,unselectedTextColor=t.primary))
             item(Tab.Statistics);item(Tab.History)
         }}
     ){padding->NavHost(nav,Tab.Home.route,Modifier.padding(padding)){
         composable(Tab.Home.route){HomeScreen(vm,nav)};composable(Tab.Categories.route){CategoriesScreen(vm)}
         composable(Tab.Statistics.route){StatisticsScreen(vm)};composable(Tab.History.route){HistoryScreen(vm)};composable(Tab.Appearance.route){AppearanceScreen(vm)}
-        composable("camera-picker"){CameraPickerScreen(vm,nav)}
+        composable(Tab.Gallery.route){GlobalGalleryScreen(vm)}
+        composable("camera"){CameraScreen(onAccept={photo,rear,front,capturedAt->vm.stagePhoto(PendingPhoto(photo,rear,front,capturedAt,null,true));nav.navigate("save-photo")},onClose={nav.popBackStack()})}
         composable("save-photo"){SavePhotoScreen(vm,nav)}
         composable("gallery/{nodeId}",arguments=listOf(navArgument("nodeId"){type=NavType.LongType})){back->val id=back.arguments?.getLong("nodeId")?:0L;ProductGalleryScreen(vm,id,nav)}
         composable("camera/{nodeId}",arguments=listOf(navArgument("nodeId"){type=NavType.LongType})){back->
@@ -91,16 +94,9 @@ fun TrackerApp(vm: TrackerViewModel) {
             nodes.find{it.id==nodeId}?.let{node->CameraScreen(node,onAccept={photo,rear,front,capturedAt->vm.stagePhoto(PendingPhoto(photo,rear,front,capturedAt,node.id,true));nav.navigate("save-photo");},onClose={nav.popBackStack()})}
         }
     }}
+    if(showHeart) AlertDialog(onDismissRequest={showHeart=false},title={Text("For the people who make Ribo")},text={Icon(Icons.Default.Favorite,"Heart",tint=t.primary,modifier=Modifier.fillMaxWidth().height(100.dp))},confirmButton={TextButton({showHeart=false}){Text("Close")}})
 }
 
-@Composable private fun CameraPickerScreen(vm:TrackerViewModel,nav:NavHostController){
-    val nodes by vm.nodes.collectAsState();val products=nodes
-    Column(Modifier.fillMaxSize().padding(LocalTokens.current.horizontal),verticalArrangement=Arrangement.spacedBy(LocalTokens.current.vertical)){
-        Row(verticalAlignment=Alignment.CenterVertically){IconButton({nav.popBackStack()}){Icon(Icons.Default.ArrowBack,"Back")};Text("Choose an item to photograph",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
-        if(products.isEmpty())RiboCard{EmptyState("Add a product first","Create a product or flavor in Categories, then return here to capture it.");RiboButton("Open Categories",onClick={nav.navigate(Tab.Categories.route)})}
-        LazyColumn(verticalArrangement=Arrangement.spacedBy(LocalTokens.current.vertical)){items(products){node->RiboCard(Modifier.clickable{nav.navigate("camera/${node.id}")}){Row(verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(node.name,fontWeight=FontWeight.SemiBold);Text(pathOf(node,nodes),color=LocalTokens.current.mutedText)};Icon(Icons.Default.ChevronRight,"Open camera")}}}}
-    }
-}
 
 @Composable
 private fun EmptyState(title: String, detail: String) {
@@ -131,9 +127,8 @@ private fun HomeScreen(vm: TrackerViewModel, nav: NavHostController) {
             Text(count.toString(),fontWeight=FontWeight.Bold,color=LocalTokens.current.primary)
             IconButton({onGallery(node)}){Icon(Icons.Default.Collections,"Open gallery")}
             if(node.isProduct){Spacer(Modifier.width(4.dp));FilledIconButton({onDecrement(node.id)},enabled=count>0){Icon(Icons.Default.Remove,"Remove latest")};RiboButton("+1",onClick={onIncrement(node.id,null,System.currentTimeMillis(),null,null)});}
-            IconButton({onCamera(node)}){Icon(Icons.Default.CameraAlt,"Take photo")};IconButton({onAddPhoto(node)}){Icon(Icons.Default.PhotoLibrary,"Choose photo")}
+            IconButton({onCamera(node)}){Icon(Icons.Default.CameraAlt,"Take photo")};IconButton({onAddPhoto(node)}){Icon(Icons.Default.AddPhotoAlternate,"Add photo")}}
         }
-    }
     AnimatedVisibility(open,enter=expandVertically(),exit=shrinkVertically()){Column{children.forEach{HomeNode(it,nodes,counts,events,expanded,level+1,onAddPhoto,onCamera,onGallery,onIncrement,onDecrement)}}}
 }
 
@@ -211,13 +206,14 @@ private fun CategoriesScreen(vm: TrackerViewModel) {
 @Composable private fun SavePhotoScreen(vm:TrackerViewModel,nav:NavHostController){
     val pending by vm.pendingPhoto.collectAsState();val nodes by vm.nodes.collectAsState();val photo=pending
     if(photo==null){Box(Modifier.fillMaxSize(),Alignment.Center){CircularProgressIndicator(color=LocalTokens.current.primary)};return}
-    var destinationId by remember(photo.destinationId){mutableStateOf(photo.destinationId ?: nodes.firstOrNull()?.id)}
+    var destinationId by remember(photo.destinationId){mutableStateOf(photo.destinationId)}
     var flavorId by remember(photo.destinationId){mutableStateOf<Long?>(null)}
+    var creating by remember{mutableStateOf(false)}
     val destination=nodes.find{it.id==destinationId};val flavors=if(destination==null)emptyList()else nodes.filter{it.id!=destination.id&&it.id in descendantIds(destination,nodes)&&it.isProduct}
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(LocalTokens.current.horizontal),verticalArrangement=Arrangement.spacedBy(LocalTokens.current.vertical)){
         Row(verticalAlignment=Alignment.CenterVertically){IconButton({vm.discardPendingPhoto();nav.popBackStack()}){Icon(Icons.Default.Close,"Discard photo")};Text("Save photo",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
         AsyncImage(File(photo.path),"Photo preview",Modifier.fillMaxWidth().heightIn(max=300.dp).clip(LocalTokens.current.cardShape),contentScale=ContentScale.Fit)
-        Text("Choose destination",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+        Row(verticalAlignment=Alignment.CenterVertically){Text("Choose destination",Modifier.weight(1f),style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold);OutlinedButton({creating=true}){Icon(Icons.Default.Add,"Create new");Spacer(Modifier.width(6.dp));Text("Create new")}}
         nodes.sortedBy{pathOf(it,nodes)}.chunked(2).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){row.forEach{node->FilterChip(destinationId==node.id,{destinationId=node.id;flavorId=null},label={Text(pathOf(node,nodes).let{if(it=="Main category")node.name else "$it / ${node.name}"})},modifier=Modifier.weight(1f))};if(row.size==1)Spacer(Modifier.weight(1f))}}
         Text("Optional flavor",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
         FilterChip(flavorId==null,{flavorId=null},label={Text("No flavor — save to ${destination?.name?:"product"}")})
@@ -226,7 +222,32 @@ private fun CategoriesScreen(vm: TrackerViewModel) {
         RiboButton(if(flavorId==null)"Save photo"else"Save to ${nodes.find{it.id==flavorId}?.name.orEmpty()}",Modifier.fillMaxWidth(),onClick={finalId?.let{id->vm.savePhoto(id,photo);nav.navigate(Tab.Home.route)}},enabled=finalId!=null)
         Text("Captured ${fullDate(photo.timestamp)}",style=MaterialTheme.typography.labelSmall,color=LocalTokens.current.mutedText,textAlign=TextAlign.Center,modifier=Modifier.fillMaxWidth())
     }
+    if(creating) CreateDestinationDialog(nodes,{creating=false}){name,parent,product->vm.addNode(name,parent,product){id->destinationId=id;flavorId=null;creating=false}}
 }
+@Composable private fun CreateDestinationDialog(nodes:List<NodeEntity>,onDismiss:()->Unit,onCreate:(String,Long?,Boolean)->Unit){
+    var name by remember{mutableStateOf("")};var product by remember{mutableStateOf(true)};var parentId by remember{mutableStateOf<Long?>(null)}
+    AlertDialog(onDismissRequest=onDismiss,title={Text("Create destination")},text={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){
+        OutlinedTextField(name,{name=it},singleLine=true,label={Text("Name")})
+        Text("Item type",style=MaterialTheme.typography.labelLarge)
+        Row{FilterChip(!product,{product=false},label={Text("Category")});Spacer(Modifier.width(8.dp));FilterChip(product,{product=true},label={Text("Product / flavor")})}
+        Text("Parent (optional)",style=MaterialTheme.typography.labelLarge)
+        FilterChip(parentId==null,{parentId=null},label={Text(if(product)"No parent" else "Main category")})
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){nodes.forEach{node->FilterChip(parentId==node.id,{parentId=node.id},label={Text(node.name)})}}
+        Text(if(product)"Choose a product/flavor for this photo, or nest it under a brand or product." else "A category with a parent becomes a subcategory.",style=MaterialTheme.typography.bodySmall,color=LocalTokens.current.mutedText)
+    }},confirmButton={Button({onCreate(name,parentId,product)},enabled=name.isNotBlank()){Text("Create")}},dismissButton={TextButton(onDismiss){Text("Cancel")}})
+}
+@Composable private fun GlobalGalleryScreen(vm:TrackerViewModel){
+    val events by vm.events.collectAsState();val nodes by vm.nodes.collectAsState();val photos=events.filter{it.photoPath!=null}.distinctBy{it.photoPath};var viewerIndex by remember{mutableStateOf<Int?>(null)}
+    Column(Modifier.fillMaxSize().padding(LocalTokens.current.horizontal)){
+        Text("All photos",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold)
+        Text("Every captured item, newest first.",color=LocalTokens.current.mutedText)
+        Spacer(Modifier.height(LocalTokens.current.vertical))
+        if(photos.isEmpty())RiboCard{EmptyState("Your gallery is empty","Take or add a photo, then save it to any category, product, or flavor.")}
+        else LazyVerticalGrid(GridCells.Adaptive(120.dp),Modifier.fillMaxSize(),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){gridItems(photos){event->Box(Modifier.aspectRatio(1f).clip(LocalTokens.current.cardShape).clickable{viewerIndex=photos.indexOf(event)}){AsyncImage(File(event.photoPath!!),"${nodes.find{it.id==event.nodeId}?.name.orEmpty()} gallery photo",Modifier.fillMaxSize(),contentScale=ContentScale.Crop);Text(shortPhotoDate(event.timestamp),Modifier.align(Alignment.BottomEnd).background(Color.Black.copy(alpha=.65f)).padding(horizontal=6.dp,vertical=3.dp),color=Color.White,style=MaterialTheme.typography.labelSmall)}}}
+    }
+    viewerIndex?.let{FullscreenPhotoViewer(photos,it,nodes,{viewerIndex=null})}
+}
+
 @Composable private fun ProductGalleryScreen(vm:TrackerViewModel,nodeId:Long,nav:NavHostController){
     val nodes by vm.nodes.collectAsState();val events by vm.events.collectAsState();val root=nodes.find{it.id==nodeId}
     var viewerIndex by remember{mutableStateOf<Int?>(null)}

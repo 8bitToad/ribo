@@ -29,7 +29,7 @@ class AppUiTest {
     } }
     @After fun cleanup() { runBlocking {
         db.dao().events().first().forEach { event -> listOf(event.photoPath,event.rearPhotoPath,event.frontPhotoPath).filterNotNull().distinct().forEach { java.io.File(it).delete() } }
-        db.dao().node(root)?.let{db.dao().delete(it)}
+        db.dao().nodes().first().filter{it.name.startsWith("QA ")&&it.parentId==null}.forEach{db.dao().delete(it)}
         (compose.activity.applicationContext as TrackerApplication).cameraStore.save(CameraPrefs())
         (compose.activity.applicationContext as TrackerApplication).appearanceStore.save(AppearancePrefs())
     } }
@@ -44,7 +44,7 @@ class AppUiTest {
 
     @Test fun navigationTreeIncrementAndStatsStayIntegrated() {
         expandHomeItem()
-        compose.onNodeWithText("Categories").performClick()
+        compose.onNodeWithContentDescription("Manage categories").performClick()
         compose.onNodeWithContentDescription("Expand QA Energy").performClick()
         compose.waitUntil(5_000){compose.onAllNodesWithContentDescription("Expand QA Red Bull").fetchSemanticsNodes().isNotEmpty()}
         compose.onNodeWithContentDescription("Expand QA Red Bull").performClick()
@@ -82,11 +82,22 @@ class AppUiTest {
         runBlocking { val event=db.dao().events().first().single();Assert.assertNotNull(event.photoPath);Assert.assertTrue(java.io.File(event.photoPath!!).exists()) }
     }
 
-    @Test fun centralCameraPickerIsAvailableFromHome() {
+    @Test fun centralCameraOpensDirectly() {
         compose.onNodeWithContentDescription("Camera").performClick()
-        compose.waitUntil(5_000){compose.onAllNodesWithText("Choose an item to photograph").fetchSemanticsNodes().isNotEmpty()}
-        compose.onNodeWithText("QA Peach").performClick()
         compose.waitUntil(15_000){compose.onAllNodesWithText("Solo").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("Choose an item to photograph").assertDoesNotExist()
+    }
+
+    @Test fun settingsTenTapEasterEggShowsHeart() {
+        repeat(10){compose.onNodeWithContentDescription("Appearance settings").performClick()}
+        compose.waitUntil(5_000){compose.onAllNodesWithContentDescription("Heart").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("Close").performClick()
+    }
+
+    @Test fun globalGalleryTabShowsAllPhotos() {
+        runBlocking { db.dao().addEvent(EventEntity(nodeId=flavor,timestamp=1,photoPath=createTestPhoto("global"))) }
+        compose.onNodeWithText("Gallery").performClick()
+        compose.waitUntil(5_000){compose.onAllNodes(hasContentDescription("gallery photo",substring=true)).fetchSemanticsNodes().isNotEmpty()}
     }
 
     @Test fun allPresetThemesApplyGloballyAndPersist() {
@@ -107,6 +118,20 @@ class AppUiTest {
         compose.mainClock.autoAdvance=true
         compose.onNodeWithContentDescription("Duo camera mode selected").assertExists()
         compose.onNodeWithContentDescription("Solo camera mode not selected").assertExists()
+    }
+
+    @Test fun directCameraCanCreateDestinationAfterCapture() {
+        compose.onNodeWithContentDescription("Camera").performClick()
+        compose.waitUntil(15_000){compose.onAllNodes(hasContentDescription("Capture photo") and isEnabled()).fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithContentDescription("Capture photo").performClick()
+        compose.waitUntil(20_000){compose.onAllNodesWithText("Accept").fetchSemanticsNodes().isNotEmpty()}
+        compose.onNodeWithText("Accept").performClick()
+        compose.onNodeWithText("Create new").performClick()
+        compose.onNodeWithText("Name").performTextInput("QA New Product")
+        compose.onNodeWithText("Create").performClick()
+        compose.waitUntil(5_000){compose.onAllNodesWithText("Save photo").fetchSemanticsNodes().isNotEmpty()}
+        compose.onAllNodes(hasText("Save photo") and hasClickAction()).get(compose.onAllNodes(hasText("Save photo") and hasClickAction()).fetchSemanticsNodes().lastIndex).performScrollTo().performClick()
+        compose.waitUntil(10_000){runBlocking{db.dao().events().first().isNotEmpty() && db.dao().nodes().first().any{it.name=="QA New Product"}}}
     }
 
     @Test fun optionalFlavorCanBeAssignedAfterCapture() {
