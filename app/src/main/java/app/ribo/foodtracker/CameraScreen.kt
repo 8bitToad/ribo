@@ -64,7 +64,7 @@ import java.io.FileOutputStream
 import kotlin.math.roundToInt
 
 @Composable
-fun CameraScreen(node: NodeEntity, onAccept: (String, String?, String?) -> Unit, onClose: () -> Unit) {
+fun CameraScreen(node: NodeEntity, onAccept: (String, String?, String?, Long) -> Unit, onClose: () -> Unit) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val app = context.applicationContext as TrackerApplication
@@ -105,6 +105,7 @@ fun CameraScreen(node: NodeEntity, onAccept: (String, String?, String?) -> Unit,
     var cameraReady by remember { mutableStateOf(false) }
     var rearPath by remember { mutableStateOf<String?>(null) }
     var frontPath by remember { mutableStateOf<String?>(null) }
+    var capturedAt by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var review by remember { mutableStateOf(false) }
     var waitingForFront by remember { mutableStateOf(false) }
     var taking by remember { mutableStateOf(false) }
@@ -155,7 +156,7 @@ fun CameraScreen(node: NodeEntity, onAccept: (String, String?, String?) -> Unit,
     DisposableEffect(Unit) { onDispose { runCatching { ProcessCameraProvider.getInstance(context).get().unbindAll() } } }
 
     val gallery = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) copyUriToPhoto(context, uri)?.let { onAccept(it, null, null) }
+        if (uri != null) copyUriToPhoto(context, uri)?.let { onAccept(it, null, null, System.currentTimeMillis()) }
     }
     LaunchedEffect(mode, countdownEnabled, countdownSeconds, lens) {
         app.cameraStore.save(CameraPrefs(mode,countdownEnabled,countdownSeconds,lens))
@@ -169,7 +170,7 @@ fun CameraScreen(node: NodeEntity, onAccept: (String, String?, String?) -> Unit,
             image.takePicture(ImageCapture.OutputFileOptions.Builder(file).build(), ContextCompat.getMainExecutor(context), object : ImageCapture.OnImageSavedCallback {
                 override fun onImageSaved(output: ImageCapture.OutputFileResults) {
                     if (startedConcurrent && concurrentFailed) { file.delete(); return }
-                    if (isFront) frontPath = file.absolutePath else rearPath = file.absolutePath
+                    if (isFront) frontPath = file.absolutePath else { rearPath = file.absolutePath; capturedAt=System.currentTimeMillis() }
                     if (mode == "Duo" && !concurrent && !isFront) {
                         taking = false; waitingForFront = true; lens = CameraSelector.LENS_FACING_FRONT
                     } else if (mode == "Duo" && (frontPath == null || rearPath == null)) {
@@ -219,7 +220,7 @@ fun CameraScreen(node: NodeEntity, onAccept: (String, String?, String?) -> Unit,
                 if(mode=="Duo") OutlinedButton({retake("front")}) { Text("Front") }
                 RiboButton("Accept",onClick={
                     val final = if(mode=="Duo" && rearPath!=null && frontPath!=null) compositeDuo(context,rearPath!!,frontPath!!,overlayOffset,overlayScale) else main
-                    final?.let { onAccept(it,rearPath,frontPath) }
+                    final?.let { onAccept(it,rearPath,frontPath,capturedAt) }
                 })
             }
         } else {

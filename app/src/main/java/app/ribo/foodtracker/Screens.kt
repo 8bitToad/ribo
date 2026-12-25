@@ -17,9 +17,14 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.pager.HorizontalPager
+import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items as gridItems
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -39,6 +44,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.content.FileProvider
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
@@ -77,15 +84,17 @@ fun TrackerApp(vm: TrackerViewModel) {
         composable(Tab.Home.route){HomeScreen(vm,nav)};composable(Tab.Categories.route){CategoriesScreen(vm)}
         composable(Tab.Statistics.route){StatisticsScreen(vm)};composable(Tab.History.route){HistoryScreen(vm)};composable(Tab.Appearance.route){AppearanceScreen(vm)}
         composable("camera-picker"){CameraPickerScreen(vm,nav)}
+        composable("save-photo"){SavePhotoScreen(vm,nav)}
+        composable("gallery/{nodeId}",arguments=listOf(navArgument("nodeId"){type=NavType.LongType})){back->val id=back.arguments?.getLong("nodeId")?:0L;ProductGalleryScreen(vm,id,nav)}
         composable("camera/{nodeId}",arguments=listOf(navArgument("nodeId"){type=NavType.LongType})){back->
             val nodeId=back.arguments?.getLong("nodeId")?:0L;val nodes by vm.nodes.collectAsState()
-            nodes.find{it.id==nodeId}?.let{node->CameraScreen(node,onAccept={photo,rear,front->vm.record(node.id,photo,rear=rear,front=front);nav.popBackStack()},onClose={nav.popBackStack()})}
+            nodes.find{it.id==nodeId}?.let{node->CameraScreen(node,onAccept={photo,rear,front,capturedAt->vm.stagePhoto(PendingPhoto(photo,rear,front,capturedAt,node.id,true));nav.navigate("save-photo");},onClose={nav.popBackStack()})}
         }
     }}
 }
 
 @Composable private fun CameraPickerScreen(vm:TrackerViewModel,nav:NavHostController){
-    val nodes by vm.nodes.collectAsState();val products=nodes.filter{it.isProduct}
+    val nodes by vm.nodes.collectAsState();val products=nodes
     Column(Modifier.fillMaxSize().padding(LocalTokens.current.horizontal),verticalArrangement=Arrangement.spacedBy(LocalTokens.current.vertical)){
         Row(verticalAlignment=Alignment.CenterVertically){IconButton({nav.popBackStack()}){Icon(Icons.Default.ArrowBack,"Back")};Text("Choose an item to photograph",style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
         if(products.isEmpty())RiboCard{EmptyState("Add a product first","Create a product or flavor in Categories, then return here to capture it.");RiboButton("Open Categories",onClick={nav.navigate(Tab.Categories.route)})}
@@ -104,26 +113,28 @@ private fun EmptyState(title: String, detail: String) {
 private fun HomeScreen(vm: TrackerViewModel, nav: NavHostController) {
     val nodes by vm.nodes.collectAsState();val events by vm.events.collectAsState();val context=LocalContext.current
     var captureNode by remember{mutableStateOf<Long?>(null)}
-    val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){uri->val node=captureNode;if(uri!=null&&node!=null)copyIntoPrivate(context,uri)?.let{vm.record(node,it)};captureNode=null}
+    val picker=rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()){uri->val node=captureNode;if(uri!=null&&node!=null)copyIntoPrivate(context,uri)?.let{vm.stagePhoto(PendingPhoto(it,destinationId=node));nav.navigate("save-photo")};captureNode=null}
     val expanded=remember{mutableStateMapOf<Long,Boolean>()};val roots=nodes.filter{it.parentId==null};val counts=events.groupingBy{it.nodeId}.eachCount()
     LazyColumn(Modifier.fillMaxSize().padding(LocalTokens.current.horizontal),verticalArrangement=Arrangement.spacedBy(LocalTokens.current.vertical)){
         item{Text("Your collection",style=MaterialTheme.typography.headlineSmall,fontWeight=FontWeight.Bold);Text("Everything you track, organized in one compact view.",color=LocalTokens.current.mutedText)}
         if(roots.isEmpty())item{RiboCard{EmptyState("Build your collection","Create your own categories, nested groups, products, and flavors.")}}
-        items(roots,key={it.id}){root->HomeNode(root,nodes,counts,events,expanded,0,{node->captureNode=node.id;picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))},{node->nav.navigate("camera/${node.id}")},vm::record,vm::decrement)}
+        items(roots,key={it.id}){root->HomeNode(root,nodes,counts,events,expanded,0,{node->captureNode=node.id;picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))},{node->nav.navigate("camera/${node.id}")},{node->nav.navigate("gallery/${node.id}")},vm::record,vm::decrement)}
         if(events.isNotEmpty())item{RiboCard{Text("Recent activity",style=MaterialTheme.typography.titleMedium);events.take(4).forEach{event->Row(Modifier.padding(top=10.dp),horizontalArrangement=Arrangement.spacedBy(8.dp)){Text(nodes.find{it.id==event.nodeId}?.name?:"Deleted item",Modifier.weight(1f));Text(shortDate(event.timestamp),color=LocalTokens.current.primary)}}}}
     }
 }
-@Composable private fun HomeNode(node:NodeEntity,nodes:List<NodeEntity>,counts:Map<Long,Int>,events:List<EventEntity>,expanded:SnapshotStateMap<Long,Boolean>,level:Int,onGallery:(NodeEntity)->Unit,onCamera:(NodeEntity)->Unit,onIncrement:(Long,String?,Long,String?,String?)->Unit,onDecrement:(Long)->Unit){
+@Composable private fun HomeNode(node:NodeEntity,nodes:List<NodeEntity>,counts:Map<Long,Int>,events:List<EventEntity>,expanded:SnapshotStateMap<Long,Boolean>,level:Int,onAddPhoto:(NodeEntity)->Unit,onCamera:(NodeEntity)->Unit,onGallery:(NodeEntity)->Unit,onIncrement:(Long,String?,Long,String?,String?)->Unit,onDecrement:(Long)->Unit){
     val children=nodes.filter{it.parentId==node.id};val open=expanded[node.id]?:false;val count=descendantCount(node,nodes,counts)
     RiboCard(Modifier.padding(start=(level*10).dp)){
         Row(verticalAlignment=Alignment.CenterVertically){
             if(children.isNotEmpty())IconButton({expanded[node.id]=!open},modifier=Modifier.semantics{contentDescription=if(open)"Collapse ${node.name}" else "Expand ${node.name}"}){Icon(if(open)Icons.Default.ExpandLess else Icons.Default.ExpandMore,null)}else Icon(Icons.Default.LocalCafe,null,tint=LocalTokens.current.primary,modifier=Modifier.padding(horizontal=12.dp))
             Column(Modifier.weight(1f).clickable{if(children.isNotEmpty())expanded[node.id]=!open}){Text(node.name,fontWeight=if(node.isProduct)FontWeight.SemiBold else FontWeight.Bold);if(!node.isProduct)Text("${children.size} items",style=MaterialTheme.typography.bodySmall,color=LocalTokens.current.mutedText)}
             Text(count.toString(),fontWeight=FontWeight.Bold,color=LocalTokens.current.primary)
-            if(node.isProduct){Spacer(Modifier.width(8.dp));FilledIconButton({onDecrement(node.id)},enabled=count>0){Icon(Icons.Default.Remove,"Remove latest")};Spacer(Modifier.width(4.dp));RiboButton("+1",onClick={onIncrement(node.id,null,System.currentTimeMillis(),null,null)});IconButton({onCamera(node)}){Icon(Icons.Default.CameraAlt,"Take photo")};IconButton({onGallery(node)}){Icon(Icons.Default.PhotoLibrary,"Choose photo")}}
+            IconButton({onGallery(node)}){Icon(Icons.Default.Collections,"Open gallery")}
+            if(node.isProduct){Spacer(Modifier.width(4.dp));FilledIconButton({onDecrement(node.id)},enabled=count>0){Icon(Icons.Default.Remove,"Remove latest")};RiboButton("+1",onClick={onIncrement(node.id,null,System.currentTimeMillis(),null,null)});}
+            IconButton({onCamera(node)}){Icon(Icons.Default.CameraAlt,"Take photo")};IconButton({onAddPhoto(node)}){Icon(Icons.Default.PhotoLibrary,"Choose photo")}
         }
     }
-    AnimatedVisibility(open,enter=expandVertically(),exit=shrinkVertically()){Column{children.forEach{HomeNode(it,nodes,counts,events,expanded,level+1,onGallery,onCamera,onIncrement,onDecrement)}}}
+    AnimatedVisibility(open,enter=expandVertically(),exit=shrinkVertically()){Column{children.forEach{HomeNode(it,nodes,counts,events,expanded,level+1,onAddPhoto,onCamera,onGallery,onIncrement,onDecrement)}}}
 }
 
 private data class NodeDraft(val parent: Long?, val product: Boolean, val existing: NodeEntity?=null)
@@ -183,7 +194,8 @@ private fun CategoriesScreen(vm: TrackerViewModel) {
     gallery?.let{photos->if(photos.isNotEmpty())PhotoGalleryDialog(photos,galleryIndex,{galleryIndex=it},{gallery=null},nodes)}
 }
 @Composable private fun StatNode(node:NodeEntity,nodes:List<NodeEntity>,counts:Map<Long,Int>,events:List<EventEntity>,level:Int,onPhoto:(List<EventEntity>,Int)->Unit){
-    val children=nodes.filter{it.parentId==node.id};var open by remember{mutableStateOf(level==0)};val count=descendantCount(node,nodes,counts);val ids=descendantIds(node,nodes);val photos=events.filter{it.nodeId in ids&&it.photoPath!=null}.distinctBy{it.photoPath}
+    val children=nodes.filter{it.parentId==node.id};var open by remember{mutableStateOf(level==0)};val count=descendantCount(node,nodes,counts)
+    val photos=galleryEvents(node,nodes,events)
     RiboCard(Modifier.padding(start=(level*12).dp)){
         Row(Modifier.fillMaxWidth().clickable{if(children.isNotEmpty())open=!open},verticalAlignment=Alignment.CenterVertically){if(children.isNotEmpty())Icon(if(open)Icons.Default.ExpandLess else Icons.Default.ExpandMore,null)else Icon(Icons.Default.Circle,null,Modifier.size(12.dp));Text(node.name,Modifier.weight(1f).padding(start=8.dp),fontWeight=FontWeight.SemiBold);Text(count.toString(),color=LocalTokens.current.primary,fontWeight=FontWeight.Bold)}
         if(count>0)LinearProgressIndicator({(count.toFloat()/counts.values.sum().coerceAtLeast(1)).coerceIn(0f,1f)},Modifier.fillMaxWidth().padding(top=8.dp),trackColor=LocalTokens.current.surfaceVariant)
@@ -194,6 +206,44 @@ private fun CategoriesScreen(vm: TrackerViewModel) {
 @Composable private fun PhotoGalleryDialog(photos:List<EventEntity>,index:Int,onIndex:(Int)->Unit,onClose:()->Unit,nodes:List<NodeEntity>){
     val event=photos[index];val name=nodes.find{it.id==event.nodeId}?.name?:"Consumed item"
     AlertDialog(onDismissRequest=onClose,title={Text(name)},text={Column(horizontalAlignment=Alignment.CenterHorizontally){AsyncImage(File(event.photoPath!!),name,Modifier.fillMaxWidth().heightIn(max=420.dp),contentScale=ContentScale.Fit);Text(fullDate(event.timestamp),Modifier.padding(top=8.dp),color=LocalTokens.current.mutedText);Row(Modifier.fillMaxWidth().padding(top=8.dp),horizontalArrangement=Arrangement.SpaceBetween,verticalAlignment=Alignment.CenterVertically){IconButton({onIndex((index-1+photos.size)%photos.size)},enabled=photos.size>1){Icon(Icons.Default.ChevronLeft,"Previous photo")};Text("${index+1} / ${photos.size}");IconButton({onIndex((index+1)%photos.size)},enabled=photos.size>1){Icon(Icons.Default.ChevronRight,"Next photo")}}}},confirmButton={TextButton(onClose){Text("Close")}})
+}
+
+@Composable private fun SavePhotoScreen(vm:TrackerViewModel,nav:NavHostController){
+    val pending by vm.pendingPhoto.collectAsState();val nodes by vm.nodes.collectAsState();val photo=pending
+    if(photo==null){Box(Modifier.fillMaxSize(),Alignment.Center){CircularProgressIndicator(color=LocalTokens.current.primary)};return}
+    var destinationId by remember(photo.destinationId){mutableStateOf(photo.destinationId ?: nodes.firstOrNull()?.id)}
+    var flavorId by remember(photo.destinationId){mutableStateOf<Long?>(null)}
+    val destination=nodes.find{it.id==destinationId};val flavors=if(destination==null)emptyList()else nodes.filter{it.id!=destination.id&&it.id in descendantIds(destination,nodes)&&it.isProduct}
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(LocalTokens.current.horizontal),verticalArrangement=Arrangement.spacedBy(LocalTokens.current.vertical)){
+        Row(verticalAlignment=Alignment.CenterVertically){IconButton({vm.discardPendingPhoto();nav.popBackStack()}){Icon(Icons.Default.Close,"Discard photo")};Text("Save photo",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold)}
+        AsyncImage(File(photo.path),"Photo preview",Modifier.fillMaxWidth().heightIn(max=300.dp).clip(LocalTokens.current.cardShape),contentScale=ContentScale.Fit)
+        Text("Choose destination",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+        nodes.sortedBy{pathOf(it,nodes)}.chunked(2).forEach{row->Row(horizontalArrangement=Arrangement.spacedBy(8.dp)){row.forEach{node->FilterChip(destinationId==node.id,{destinationId=node.id;flavorId=null},label={Text(pathOf(node,nodes).let{if(it=="Main category")node.name else "$it / ${node.name}"})},modifier=Modifier.weight(1f))};if(row.size==1)Spacer(Modifier.weight(1f))}}
+        Text("Optional flavor",style=MaterialTheme.typography.titleMedium,fontWeight=FontWeight.SemiBold)
+        FilterChip(flavorId==null,{flavorId=null},label={Text("No flavor — save to ${destination?.name?:"product"}")})
+        FlowRow(horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){flavors.forEach{node->FilterChip(flavorId==node.id,{flavorId=node.id},label={Text(node.name)})}}
+        val finalId=flavorId?:destinationId
+        RiboButton(if(flavorId==null)"Save photo"else"Save to ${nodes.find{it.id==flavorId}?.name.orEmpty()}",Modifier.fillMaxWidth(),onClick={finalId?.let{id->vm.savePhoto(id,photo);nav.navigate(Tab.Home.route)}},enabled=finalId!=null)
+        Text("Captured ${fullDate(photo.timestamp)}",style=MaterialTheme.typography.labelSmall,color=LocalTokens.current.mutedText,textAlign=TextAlign.Center,modifier=Modifier.fillMaxWidth())
+    }
+}
+@Composable private fun ProductGalleryScreen(vm:TrackerViewModel,nodeId:Long,nav:NavHostController){
+    val nodes by vm.nodes.collectAsState();val events by vm.events.collectAsState();val root=nodes.find{it.id==nodeId}
+    var viewerIndex by remember{mutableStateOf<Int?>(null)}
+    val photos=if(root==null) emptyList() else galleryEvents(root,nodes,events)
+    Column(Modifier.fillMaxSize()){
+        Row(Modifier.padding(LocalTokens.current.horizontal),verticalAlignment=Alignment.CenterVertically){IconButton({nav.popBackStack()}){Icon(Icons.Default.ArrowBack,"Back")};Text(root?.name?:"Gallery",Modifier.weight(1f),style=MaterialTheme.typography.titleLarge,fontWeight=FontWeight.Bold);Text("${photos.size} photos",color=LocalTokens.current.mutedText)}
+        if(photos.isEmpty())RiboCard(Modifier.padding(LocalTokens.current.horizontal)){EmptyState("No photos yet","Camera and gallery photos saved to this item or its flavors appear here.")}
+        else LazyVerticalGrid(GridCells.Adaptive(minSize=120.dp),Modifier.fillMaxSize(),contentPadding=PaddingValues(LocalTokens.current.horizontal),horizontalArrangement=Arrangement.spacedBy(8.dp),verticalArrangement=Arrangement.spacedBy(8.dp)){gridItems(photos){event->Box(Modifier.aspectRatio(1f).clip(LocalTokens.current.cardShape).clickable{viewerIndex=photos.indexOf(event)}){AsyncImage(File(event.photoPath!!),"${nodes.find{it.id==event.nodeId}?.name.orEmpty()} gallery photo",Modifier.fillMaxSize(),contentScale=ContentScale.Crop);Text(shortPhotoDate(event.timestamp),Modifier.align(Alignment.BottomEnd).background(Color.Black.copy(alpha=.65f)).padding(horizontal=6.dp,vertical=3.dp),color=Color.White,style=MaterialTheme.typography.labelSmall)}}}
+    }
+    viewerIndex?.let{index->FullscreenPhotoViewer(photos,index,nodes,{viewerIndex=null})}
+}
+@Composable private fun FullscreenPhotoViewer(photos:List<EventEntity>,startIndex:Int,nodes:List<NodeEntity>,onClose:()->Unit){
+    val pagerState=rememberPagerState(startIndex,pageCount={photos.size})
+    Dialog(onClose,properties=DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) { Box(Modifier.fillMaxSize().background(Color.Black)){
+        HorizontalPager(pagerState,Modifier.fillMaxSize()){page->val event=photos[page];Column(Modifier.fillMaxSize(),horizontalAlignment=Alignment.CenterHorizontally){AsyncImage(File(event.photoPath!!),nodes.find{it.id==event.nodeId}?.name,Modifier.weight(1f).fillMaxWidth(),contentScale=ContentScale.Fit);Column(Modifier.fillMaxWidth().background(Color.Black.copy(alpha=.72f)).padding(16.dp)){Text(nodes.find{it.id==event.nodeId}?.name?:"Photo",color=Color.White,fontWeight=FontWeight.SemiBold);Text(fullDate(event.timestamp),color=Color.White.copy(alpha=.75f));Text("${page+1} / ${photos.size}",color=Color.White.copy(alpha=.6f),style=MaterialTheme.typography.labelSmall)}}}
+        IconButton(onClose,Modifier.align(Alignment.TopStart).padding(16.dp).statusBarsPadding()){Icon(Icons.Default.Close,"Close gallery",tint=Color.White)}
+    } }
 }
 
 @Composable private fun HistoryScreen(vm:TrackerViewModel) {
@@ -220,21 +270,24 @@ private fun CategoriesScreen(vm: TrackerViewModel) {
             }
         }
     }
-    editing?.let{EventEditDialog(it,{editing=null}){ts,note->vm.editEvent(it.id,ts,note);editing=null}}
+    editing?.let{EventEditDialog(it,nodes,{editing=null}){nodeId,ts,note->vm.editEvent(it.id,nodeId,ts,note);editing=null}}
     photo?.let{AlertDialog(onDismissRequest={photo=null},confirmButton={TextButton({photo=null}){Text("Close")}},title={Text("Attached photo")},text={AsyncImage(File(it),null,Modifier.fillMaxWidth().heightIn(max=420.dp),contentScale=ContentScale.Fit)})}
 }
-@Composable private fun EventEditDialog(event:EventEntity,onDismiss:()->Unit,onSave:(Long,String)->Unit) {
+@Composable private fun EventEditDialog(event:EventEntity,nodes:List<NodeEntity>,onDismiss:()->Unit,onSave:(Long,Long,String)->Unit) {
     var timestamp by remember { mutableLongStateOf(event.timestamp) }
     var note by remember { mutableStateOf(event.note) }
+    var nodeId by remember { mutableLongStateOf(event.nodeId) }
     val context=LocalContext.current
     AlertDialog(
         onDismissRequest=onDismiss,
         title={ Text("Edit entry") },
         text={ Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
             OutlinedButton({ pickDateTime(context,timestamp){ timestamp=it } }) { Icon(Icons.Default.CalendarMonth,null); Spacer(Modifier.width(8.dp)); Text(fullDate(timestamp)) }
+            Text("Assigned item",style=MaterialTheme.typography.labelLarge)
+            FlowRow(horizontalArrangement=Arrangement.spacedBy(6.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){nodes.forEach{node->FilterChip(nodeId==node.id,{nodeId=node.id},label={Text(node.name)})}}
             OutlinedTextField(note,{ note=it },label={ Text("Note (optional)") })
         } },
-        confirmButton={ Button({ onSave(timestamp,note) }) { Text("Save") } },
+        confirmButton={ Button({ onSave(nodeId,timestamp,note) },enabled=nodes.any{it.id==nodeId}) { Text("Save") } },
         dismissButton={ TextButton(onDismiss) { Text("Cancel") } }
     )
 }
@@ -288,9 +341,9 @@ private fun Float.toIntFloat(scale:Int)=(this*scale).toInt().coerceIn(0,scale)
 @Composable private fun SliderLabel(label:String,value:Float,onChange:(Float)->Unit,min:Float,max:Float){Row(verticalAlignment=Alignment.CenterVertically){Text(label,Modifier.width(112.dp),style=MaterialTheme.typography.bodySmall);Slider(value,onChange,Modifier.weight(1f),valueRange=min..max);Text(String.format(Locale.getDefault(),"%.1f",value),Modifier.width(42.dp),textAlign=TextAlign.End)}}
 
 private fun pathOf(node:NodeEntity,nodes:List<NodeEntity>):String { val parts=mutableListOf(node.name);var parent=node.parentId;while(parent!=null){val next=nodes.find{it.id==parent}?:break;parts+=next.name;parent=next.parentId};return parts.drop(1).reversed().joinToString(" / ").ifEmpty{"Main category"} }
-private fun descendantIds(node:NodeEntity,nodes:List<NodeEntity>):Set<Long> = setOf(node.id)+nodes.filter{it.parentId==node.id}.flatMap{descendantIds(it,nodes)}
 private fun summaryText(products:List<NodeEntity>,counts:Map<Long,Int>,period:String):String {val top=products.sortedByDescending{counts[it.id]?:0}.take(3).filter{(counts[it.id]?:0)>0};return if(top.isEmpty())"No consumption in this $period." else "This $period: "+top.joinToString("; "){"${it.name} ${counts[it.id]}"}.plus(". " + (top.maxByOrNull{counts[it.id]?:0}?.let{"${it.name} was your most consumed item."}?:""))}
 private fun shortDate(ts:Long)=SimpleDateFormat("MMM d, HH:mm",Locale.getDefault()).format(ts)
+private fun shortPhotoDate(ts:Long)=SimpleDateFormat("MMM d · HH:mm",Locale.getDefault()).format(ts)
 private fun fullDate(ts:Long)=SimpleDateFormat("EEE, MMM d yyyy · HH:mm",Locale.getDefault()).format(ts)
 private fun newPhoto(context:Context):File=File(context.filesDir,"photos").apply{mkdirs()}.let{File(it,"${System.currentTimeMillis()}.jpg")}
 private fun copyIntoPrivate(context:Context,uri:Uri):String?=runCatching{val out=newPhoto(context);context.contentResolver.openInputStream(uri)?.use{input->out.outputStream().use{input.copyTo(it)}};out.absolutePath}.getOrNull()

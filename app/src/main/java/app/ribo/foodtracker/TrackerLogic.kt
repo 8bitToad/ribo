@@ -10,6 +10,8 @@ internal fun cleanNodeName(value: String) = value.trim().take(120)
 internal fun latestNodeEvent(events: List<EventEntity>, nodeId: Long) = events.asSequence().filter { it.nodeId == nodeId }.maxByOrNull { it.timestamp }
 internal fun descendantCount(node: NodeEntity, nodes: List<NodeEntity>, counts: Map<Long, Int>): Int = (counts[node.id] ?: 0) + nodes.filter { it.parentId == node.id }.sumOf { descendantCount(it, nodes, counts) }
 internal fun directCounts(events: List<EventEntity>) = events.groupingBy { it.nodeId }.eachCount()
+internal fun descendantIds(node: NodeEntity, nodes: List<NodeEntity>): Set<Long> = setOf(node.id) + nodes.filter { it.parentId == node.id }.flatMap { descendantIds(it, nodes) }
+internal fun galleryEvents(node: NodeEntity, nodes: List<NodeEntity>, events: List<EventEntity>) = descendantIds(node,nodes).let { ids -> events.filter { it.nodeId in ids && it.photoPath != null }.distinctBy { it.photoPath } }
 internal fun rangeFor(period: Period, offset: Int, now: Long = System.currentTimeMillis(), locale: Locale = Locale.getDefault()): StatRange {
     val cal = Calendar.getInstance(locale).apply {
         firstDayOfWeek = Calendar.MONDAY

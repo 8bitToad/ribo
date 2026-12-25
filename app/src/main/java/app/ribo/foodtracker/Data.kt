@@ -41,7 +41,7 @@ interface TrackerDao {
     @Query("SELECT * FROM events ORDER BY timestamp DESC") fun events(): Flow<List<EventEntity>>
     @Insert suspend fun addEvent(event: EventEntity): Long
     @Delete suspend fun deleteEvent(event: EventEntity)
-    @Query("UPDATE events SET timestamp = :timestamp, note = :note WHERE id = :id") suspend fun editEvent(id: Long, timestamp: Long, note: String)
+    @Query("UPDATE events SET nodeId = :nodeId, timestamp = :timestamp, note = :note WHERE id = :id") suspend fun editEvent(id: Long, nodeId: Long, timestamp: Long, note: String)
 }
 @Database(entities = [NodeEntity::class, EventEntity::class], version = 2, exportSchema = false)
 abstract class TrackerDatabase : RoomDatabase() {

@@ -29,10 +29,10 @@ class DatabaseTest {
         dao.delete(dao.node(root)!!);assertTrue(dao.nodes().first().isEmpty());assertTrue(dao.events().first().isEmpty())
     }
     @Test fun editingAndDeletingEventsPreservesCorrectCounts()=runBlocking {
-        val item=dao.add(NodeEntity(name="Original",isProduct=true));val id=dao.addEvent(EventEntity(nodeId=item,timestamp=1));dao.editEvent(id,500,"corrected");val edited=dao.events().first().single();assertEquals(500,edited.timestamp);assertEquals("corrected",edited.note);dao.deleteEvent(edited);assertTrue(dao.events().first().isEmpty())
+        val item=dao.add(NodeEntity(name="Original",isProduct=true));val id=dao.addEvent(EventEntity(nodeId=item,timestamp=1));dao.editEvent(id,item,500,"corrected");val edited=dao.events().first().single();assertEquals(500,edited.timestamp);assertEquals("corrected",edited.note);dao.deleteEvent(edited);assertTrue(dao.events().first().isEmpty())
     }
     @Test fun photoReferencesPersist()=runBlocking {
-        val item=dao.add(NodeEntity(name="Photo item",isProduct=true));dao.addEvent(EventEntity(nodeId=item,timestamp=1,photoPath="combined.jpg",rearPhotoPath="rear.jpg",frontPhotoPath="front.jpg"))
+        val product=dao.add(NodeEntity(name="Photo product"));val item=dao.add(NodeEntity(name="Photo item",parentId=product,isProduct=true));dao.addEvent(EventEntity(nodeId=item,timestamp=1,photoPath="combined.jpg",rearPhotoPath="rear.jpg",frontPhotoPath="front.jpg"));val event=dao.events().first().single();dao.editEvent(event.id,product,event.timestamp,event.note)
         val saved=dao.events().first().single();assertEquals("combined.jpg",saved.photoPath);assertEquals("rear.jpg",saved.rearPhotoPath);assertEquals("front.jpg",saved.frontPhotoPath)
     }
 }
